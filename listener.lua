@@ -86,31 +86,50 @@ local function merge_config(user)
   return cfg
 end
 
--- Turns file://hostname/Users/me/src into /Users/me/src.
+-- Turns file://hostname/Users/me/src into /Users/me/src, and Windows
+-- file:///C:/Users/me/src into C:/Users/me/src.
 local function decode_pwd(url)
   if type(url) ~= "string" or url == "" then return nil end
   local path = url
   if path:sub(1, 7) == "file://" then
     path = path:sub(8)
-    local slash = path:find("/", 1, true)
-    if not slash then return nil end
-    path = path:sub(slash)
+    if not path:match("^%a:[/\\]") then
+      local slash = path:find("/", 1, true)
+      if not slash then return nil end
+      path = path:sub(slash)
+    end
     path = path:gsub("%%(%x%x)", function(hex)
       return string.char(tonumber(hex, 16))
     end)
+    -- file:///C:/dir arrives as /C:/dir.
+    if path:match("^/%a:[/\\]") then
+      path = path:sub(2)
+    end
   end
   return path
 end
 
 local function dir_name(path)
   if type(path) ~= "string" or path == "" then return nil end
-  local trimmed = path:gsub("/+$", "")
+  local trimmed = path:gsub("[\\/]+$", "")
   if trimmed == "" then return nil end
-  local name = trimmed:match("([^/]+)$")
+  local name = trimmed:match("([^\\/]+)$")
   if not name or name == "" then return nil end
   name = name:gsub("[%c]", ""):gsub("^%s+", ""):gsub("%s+$", "")
   if name == "" then return nil end
   return name
+end
+
+-- Cut s to at most max_bytes without splitting a UTF-8 character.
+local function truncate_utf8(s, max_bytes)
+  if #s <= max_bytes then return s end
+  local cut = max_bytes
+  while cut > 0 do
+    local b = s:byte(cut + 1)
+    if not b or b < 0x80 or b >= 0xC0 then break end
+    cut = cut - 1
+  end
+  return s:sub(1, cut)
 end
 
 local function candidate_from_cwd(cfg, path)
@@ -123,7 +142,8 @@ local function candidate_from_cwd(cfg, path)
   end
   local room = cfg.max_length - #cfg.prefix
   if room < 1 then room = 1 end
-  if #name > room then name = name:sub(1, room) end
+  name = truncate_utf8(name, room)
+  if name == "" then return nil end
   return cfg.prefix .. name
 end
 
